@@ -1,0 +1,171 @@
+
+ ▐▛███▜▌   Claude Code v2.1.5
+▝▜█████▛▘  Opus 4.5 · Claude Max
+  ▘▘ ▝▝    ~/workspace/hughdbrown/nicola-ivaldo
+
+❯ When using `anomaly_finder.py` with `all-algorithms`, generate an         
+  additional summary image that has circles on all amomalous points found   
+  by any algorithm. Name this file with algorithm name "all".               
+
+⏺ Let me first read the current anomaly_finder.py to understand its structure.
+
+⏺ Read(anomaly_finder.py)
+  ⎿  Read 799 lines
+
+⏺ I understand. I need to modify the all_algorithms_flag handling to collect all anomalies across algorithms and generate a summary image with circles on all points. Let me implement this.
+
+⏺ Update(anomaly_finder.py)
+  ⎿  Added 17 lines                                                      
+      639       return annotated                                         
+      640                                                                
+      641                                                                
+      642 + def draw_circles(img: Image.Image, points: list[tuple[int,   
+          +int]]) -> Image.Image:                                        
+      643 +     """Draw circles around all specified coordinates."""     
+      644 +     annotated = img.copy()                                   
+      645 +     draw = ImageDraw.Draw(annotated)                         
+      646 +                                                              
+      647 +     for x, y in points:                                      
+      648 +         bbox = [                                             
+      649 +             x - CIRCLE_RADIUS,                               
+      650 +             y - CIRCLE_RADIUS,                               
+      651 +             x + CIRCLE_RADIUS,                               
+      652 +             y + CIRCLE_RADIUS,                               
+      653 +         ]                                                    
+      654 +         draw.ellipse(bbox, outline=CIRCLE_COLOR,             
+          +width=CIRCLE_WIDTH)                                           
+      655 +                                                              
+      656 +     return annotated                                         
+      657 +                                                              
+      658 +                                                              
+      659   def generate_output_path(                                    
+      660       original_path: Path, algorithm: str, x: int, y: int      
+      661   ) -> Path:                                                   
+
+⏺ Now I need to add a function to generate the summary output path (without coordinates) and save the summary image.
+
+⏺ Update(anomaly_finder.py)
+  ⎿  Added 9 lines                                                       
+      667       return parent / f"{stem}-{algorithm}-{x}-{y}{suffix}"    
+      668                                                                
+      669                                                                
+      670 + def generate_summary_output_path(original_path: Path,        
+          +algorithm: str) -> Path:                                      
+      671 +     """Generate output filename for summary:                 
+          +<original-name>-<algorithm>.<ext>"""                          
+      672 +     stem = original_path.stem                                
+      673 +     suffix = original_path.suffix                            
+      674 +     parent = original_path.parent                            
+      675 +                                                              
+      676 +     return parent / f"{stem}-{algorithm}{suffix}"            
+      677 +                                                              
+      678 +                                                              
+      679   def save_annotated_image(                                    
+      680       img: Image.Image,                                        
+      681       anomaly: AnomalyResult,                                  
+
+⏺ Now let me add a function to save the summary image and update the all_algorithms_flag handling.
+
+⏺ Update(anomaly_finder.py)
+  ⎿  Added 20 lines                                                      
+      696       return output_path                                       
+      697                                                                
+      698                                                                
+      699 + def save_summary_image(                                      
+      700 +     img: Image.Image,                                        
+      701 +     points: list[tuple[int, int]],                           
+      702 +     original_path: Path,                                     
+      703 +     algorithm: str,                                          
+      704 + ) -> Path:                                                   
+      705 +     """Save a summary image with circles around all          
+          +anomalies."""                                                 
+      706 +     annotated = draw_circles(img, points)                    
+      707 +     output_path =                                            
+          +generate_summary_output_path(original_path, algorithm)        
+      708 +                                                              
+      709 +     if original_path.suffix.lower() in {".jpg", ".jpeg"}:    
+      710 +         annotated.save(output_path, "JPEG", quality=95)      
+      711 +     elif original_path.suffix.lower() == ".webp":            
+      712 +         annotated.save(output_path, "WEBP", quality=95)      
+      713 +     else:                                                    
+      714 +         annotated.save(output_path, "PNG")                   
+      715 +                                                              
+      716 +     return output_path                                       
+      717 +                                                              
+      718 +                                                              
+      719   # --- CLI ---                                                
+      720                                                                
+      721                                                                
+
+⏺ Now I need to update the all_algorithms_flag handling to collect all anomaly points and generate the summary image.
+
+⏺ Update(anomaly_finder.py)
+  ⎿  Added 10 lines                                                      
+      794                                                                
+      795       if all_algorithms_flag:                                  
+      796           total_saved = 0                                      
+      797 +         all_points: set[tuple[int, int]] = set()             
+      798           for algo in Algorithm:                               
+      799               click.echo(f"\nUsing algorithm: {algo.value} -   
+           {ALGORITHM_DESCRIPTIONS[algo]}")                              
+      800               anomalies = find_anomalies(img, count=count,     
+           algorithm=algo)                                               
+     ...
+      805               click.echo(f"  Found {len(anomalies)} anomalous  
+           pixels:")                                                     
+      806               for i, anomaly in enumerate(anomalies, 1):       
+      807                   output_path = save_annotated_image(img,      
+           anomaly, image, algo.value)                                   
+      808 +                 all_points.add((anomaly.x, anomaly.y))       
+      809                   click.echo(                                  
+      810                       f"    {i:2d}. ({anomaly.x:4d},           
+           {anomaly.y:4d}) "                                             
+      811                       f"RGB({anomaly.r:3d}, {anomaly.g:3d},    
+           {anomaly.b:3d}) "                                             
+     ...
+      812                   )                                            
+      813               total_saved += len(anomalies)                    
+      814                                                                
+      815 +         # Generate summary image with all anomalous points   
+      816 +         if all_points:                                       
+      817 +             summary_path = save_summary_image(img,           
+          +list(all_points), image, "all")                               
+      818 +             click.echo()                                     
+      819 +             click.echo(                                      
+      820 +                 f"Summary image with {len(all_points)}       
+          +unique anomalies: {summary_path.name}"                        
+      821 +             )                                                
+      822 +                                                              
+      823           click.echo()                                         
+      824           click.echo(f"Saved {total_saved} annotated images    
+           across all algorithms.")                                      
+      825           return                                               
+
+⏺ The implementation is complete. Let me verify the syntax is correct.
+
+⏺ Bash(python3 -m py_compile anomaly_finder.py && echo "Syntax OK")
+  ⎿  Syntax OK
+
+⏺ Let me also verify the CLI help displays correctly.
+
+⏺ Bash(uv run anomaly_finder.py --help)
+  ⎿  Usage: anomaly_finder.py [OPTIONS] [IMAGE]          
+
+       Find anomalous pixels in images by color analysis.
+     … +18 lines (ctrl+o to expand)
+
+⏺ Done. I've added the summary image feature for --all-algorithms. The changes:
+
+  1. draw_circles() - New function that draws circles around all specified points on an image
+  2. generate_summary_output_path() - Generates filename without coordinates: <name>-all.<ext>
+  3. save_summary_image() - Saves the summary image with all circles
+  4. Modified all_algorithms_flag handling - Collects all unique anomaly coordinates across all algorithms into a set, then generates a summary image named <original-name>-all.<ext> with circles on all points
+
+  When you run uv run anomaly_finder.py image.jpg --all-algorithms, you'll get:
+  - Individual annotated images for each algorithm's findings (existing behavior)
+  - A summary image image-all.jpg with circles on all unique anomalous points found by any algorithm
+
+✻ Brewed for 1m 3s
+
+
+

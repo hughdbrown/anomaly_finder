@@ -1,0 +1,1288 @@
+
+ ▐▛███▜▌   Claude Code v2.1.5
+▝▜█████▛▘  Opus 4.5 · Claude Max
+  ▘▘ ▝▝    ~/workspace/hughdbrown/nicola-ivaldo
+
+❯ Implement several better algorithms (better than just selecting white or  
+  black pixels) and make them selectable.                                   
+
+⏺ I'll start by exploring the codebase to understand what's already implemented.
+
+⏺ Explore(Explore anomaly finder codebase)
+  ⎿  Done (11 tool uses · 39.3k tokens · 25s)                              
+
+⏺ Let me read the actual detector.py to see the current implementations in detail.
+
+⏺ Read(src/anomaly_finder/detector.py)
+  ⎿  Read 421 lines
+
+⏺ Read(anomaly_finder.py)
+  ⎿  Read 216 lines
+
+⏺ I can see the package already has 6 algorithms implemented, but the standalone script only uses extreme. Let me implement several new, more sophisticated algorithms and add them to both the package and standalone script.
+
+⏺ Let me implement the new algorithms. I'll add:
+  - HUE - Pixels with unusual hue values in HSV space
+  - LUMINANCE - Pixels with unusual brightness levels
+  - GRADIENT - Pixels at sharp edges (high gradient magnitude)
+  - COMBINED - Multi-factor scoring combining several methods
+
+⏺ Update(src/anomaly_finder/detector.py)
+  ⎿  Added 4 lines                                                       
+      18       LOCAL_CONTRAST = "local_contrast"                         
+      19       COLOR_DISTANCE = "color_distance"                         
+      20       SATURATION = "saturation"                                 
+      21 +     HUE = "hue"                                               
+      22 +     LUMINANCE = "luminance"                                   
+      23 +     GRADIENT = "gradient"                                     
+      24 +     COMBINED = "combined"                                     
+      25                                                                 
+      26       @classmethod                                              
+      27       def choices(cls) -> list[str]:                            
+
+⏺ Update(src/anomaly_finder/detector.py)
+  ⎿  Added 4 lines                                                       
+      45       Algorithm.LOCAL_CONTRAST: "Pixels that differ             
+          significantly from neighbors",                                 
+      46       Algorithm.COLOR_DISTANCE: "Pixels farthest from the       
+          image's mean color",                                           
+      47       Algorithm.SATURATION: "Pixels with unusual saturation     
+          levels",                                                       
+      48 +     Algorithm.HUE: "Pixels with unusual hue in HSV color      
+         +space",                                                        
+      49 +     Algorithm.LUMINANCE: "Pixels with unusual                 
+         +brightness/luminance levels",                                  
+      50 +     Algorithm.GRADIENT: "Pixels at sharp edges (high gradient 
+         + magnitude)",                                                  
+      51 +     Algorithm.COMBINED: "Multi-factor scoring combining       
+         +z-score, contrast, and isolation",                             
+      52   }                                                             
+      53                                                                 
+      54                                                                 
+
+⏺ Now let me add the new algorithm functions. I'll add them after the existing find_saturation_outliers function.
+
+⏺ Update(src/anomaly_finder/detector.py)
+  ⎿  Added 343 lines                                                     
+      396       return _deduplicate_results(results, count)              
+      397                                                                
+      398                                                                
+      399 + def find_hue_outliers(img: Image.Image, count: int = 10) ->  
+          +list[AnomalyResult]:                                          
+      400 +     """Find pixels with unusual hue values in HSV color      
+          +space.                                                        
+      401 +                                                              
+      402 +     This algorithm converts RGB to HSV and scores pixels     
+          +based on how                                                  
+      403 +     different their hue is from the dominant hue in the      
+          +image. Only                                                   
+      404 +     considers pixels with sufficient saturation (to avoid    
+          +noisy hue                                                     
+      405 +     values from near-gray pixels).                           
+      406 +                                                              
+      407 +     Args:                                                    
+      408 +         img: PIL Image in RGB mode                           
+      409 +         count: Number of anomalous pixels to return          
+      410 +                                                              
+      411 +     Returns:                                                 
+      412 +         List of AnomalyResult objects sorted by score        
+          +(highest first)                                               
+      413 +     """                                                      
+      414 +     width, height = img.size                                 
+      415 +     pixels = list(img.getdata())                             
+      416 +                                                              
+      417 +     if not pixels:                                           
+      418 +         return []                                            
+      419 +                                                              
+      420 +     def rgb_to_hsv(r: int, g: int, b: int) -> tuple[float,   
+          +float, float]:                                                
+      421 +         """Convert RGB (0-255) to HSV (h: 0-360, s: 0-1, v:  
+          +0-1)."""                                                      
+      422 +         r_norm, g_norm, b_norm = r / 255.0, g / 255.0, b /   
+          +255.0                                                         
+      423 +         max_c = max(r_norm, g_norm, b_norm)                  
+      424 +         min_c = min(r_norm, g_norm, b_norm)                  
+      425 +         diff = max_c - min_c                                 
+      426 +                                                              
+      427 +         # Value                                              
+      428 +         v = max_c                                            
+      429 +                                                              
+      430 +         # Saturation                                         
+      431 +         s = 0.0 if max_c == 0 else diff / max_c              
+      432 +                                                              
+      433 +         # Hue                                                
+      434 +         h = 0.0                                              
+      435 +         if diff != 0:                                        
+      436 +             if max_c == r_norm:                              
+      437 +                 h = 60.0 * (((g_norm - b_norm) / diff) % 6)  
+      438 +             elif max_c == g_norm:                            
+      439 +                 h = 60.0 * (((b_norm - r_norm) / diff) + 2)  
+      440 +             else:                                            
+      441 +                 h = 60.0 * (((r_norm - g_norm) / diff) + 4)  
+      442 +                                                              
+      443 +         return (h, s, v)                                     
+      444 +                                                              
+      445 +     # Convert all pixels to HSV                              
+      446 +     hsv_pixels = [rgb_to_hsv(*p) for p in pixels]            
+      447 +                                                              
+      448 +     # Filter to pixels with sufficient saturation for        
+          +reliable hue                                                  
+      449 +     min_saturation = 0.15                                    
+      450 +     saturated_hues = [h for h, s, v in hsv_pixels if s >=    
+          +min_saturation]                                               
+      451 +                                                              
+      452 +     if not saturated_hues:                                   
+      453 +         # Fall back to color_distance if image is too        
+          +desaturated                                                   
+      454 +         return find_color_distance(img, count)               
+      455 +                                                              
+      456 +     # Calculate mean hue using circular statistics           
+      457 +     # (hue is circular: 0 and 360 are the same)              
+      458 +     import math                                              
+      459 +     sin_sum = sum(math.sin(math.radians(h)) for h in         
+          +saturated_hues)                                               
+      460 +     cos_sum = sum(math.cos(math.radians(h)) for h in         
+          +saturated_hues)                                               
+      461 +     mean_hue = math.degrees(math.atan2(sin_sum, cos_sum)) %  
+          +360                                                           
+      462 +                                                              
+      463 +     results: list[AnomalyResult] = []                        
+      464 +                                                              
+      465 +     for i, (r, g, b) in enumerate(pixels):                   
+      466 +         x = i % width                                        
+      467 +         y = i // width                                       
+      468 +                                                              
+      469 +         h, s, v = hsv_pixels[i]                              
+      470 +                                                              
+      471 +         # Calculate circular hue difference                  
+      472 +         hue_diff = abs(h - mean_hue)                         
+      473 +         if hue_diff > 180:                                   
+      474 +             hue_diff = 360 - hue_diff                        
+      475 +                                                              
+      476 +         # Weight by saturation (low saturation = unreliable  
+          +hue)                                                          
+      477 +         # Also consider very bright or very dark pixels as   
+          +potential anomalies                                           
+      478 +         brightness_factor = 1.0 + abs(v - 0.5)               
+      479 +         score = (hue_diff / 180.0) * s * brightness_factor   
+      480 +                                                              
+      481 +         results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+          +b=b, score=score))                                            
+      482 +                                                              
+      483 +     return _deduplicate_results(results, count)              
+      484 +                                                              
+      485 +                                                              
+      486 + def find_luminance_outliers(img: Image.Image, count: int =   
+          +10) -> list[AnomalyResult]:                                   
+      487 +     """Find pixels with unusual luminance (brightness)       
+          +levels.                                                       
+      488 +                                                              
+      489 +     This algorithm calculates perceptual luminance using the 
+          + standard                                                     
+      490 +     formula and scores pixels based on how different their   
+          +brightness                                                    
+      491 +     is from the image average. Uses z-score for statistical  
+          +outlier detection.                                            
+      492 +                                                              
+      493 +     Args:                                                    
+      494 +         img: PIL Image in RGB mode                           
+      495 +         count: Number of anomalous pixels to return          
+      496 +                                                              
+      497 +     Returns:                                                 
+      498 +         List of AnomalyResult objects sorted by score        
+          +(highest first)                                               
+      499 +     """                                                      
+      500 +     width, height = img.size                                 
+      501 +     pixels = list(img.getdata())                             
+      502 +                                                              
+      503 +     if not pixels:                                           
+      504 +         return []                                            
+      505 +                                                              
+      506 +     def get_luminance(r: int, g: int, b: int) -> float:      
+      507 +         """Calculate perceptual luminance (ITU-R BT.709).""" 
+      508 +         return 0.2126 * r + 0.7152 * g + 0.0722 * b          
+      509 +                                                              
+      510 +     # Calculate luminance for all pixels                     
+      511 +     luminances = [get_luminance(*p) for p in pixels]         
+      512 +     mean_lum = mean(luminances)                              
+      513 +     std_lum = stdev(luminances) if len(luminances) > 1 else  
+          +1                                                             
+      514 +     std_lum = std_lum if std_lum > 0 else 1                  
+      515 +                                                              
+      516 +     results: list[AnomalyResult] = []                        
+      517 +                                                              
+      518 +     for i, (r, g, b) in enumerate(pixels):                   
+      519 +         x = i % width                                        
+      520 +         y = i // width                                       
+      521 +                                                              
+      522 +         lum = luminances[i]                                  
+      523 +                                                              
+      524 +         # Z-score for luminance                              
+      525 +         score = abs(lum - mean_lum) / std_lum                
+      526 +                                                              
+      527 +         results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+          +b=b, score=score))                                            
+      528 +                                                              
+      529 +     return _deduplicate_results(results, count)              
+      530 +                                                              
+      531 +                                                              
+      532 + def find_gradient_anomalies(img: Image.Image, count: int =   
+          +10) -> list[AnomalyResult]:                                   
+      533 +     """Find pixels at sharp edges using gradient magnitude.  
+      534 +                                                              
+      535 +     This algorithm calculates the gradient (rate of change)  
+          +at each pixel                                                 
+      536 +     using Sobel-like operators. High gradient magnitude      
+          +indicates edges                                               
+      537 +     or sudden color transitions, which can be anomalies in   
+          +otherwise                                                     
+      538 +     smooth regions.                                          
+      539 +                                                              
+      540 +     Args:                                                    
+      541 +         img: PIL Image in RGB mode                           
+      542 +         count: Number of anomalous pixels to return          
+      543 +                                                              
+      544 +     Returns:                                                 
+      545 +         List of AnomalyResult objects sorted by score        
+          +(highest first)                                               
+      546 +     """                                                      
+      547 +     width, height = img.size                                 
+      548 +     pixels = list(img.getdata())                             
+      549 +                                                              
+      550 +     if not pixels or width < 3 or height < 3:                
+      551 +         return []                                            
+      552 +                                                              
+      553 +     def get_pixel(px: int, py: int) -> tuple[int, int, int]: 
+      554 +         """Get pixel at (px, py), clamping to image          
+          +bounds."""                                                    
+      555 +         px = max(0, min(width - 1, px))                      
+      556 +         py = max(0, min(height - 1, py))                     
+      557 +         idx = py * width + px                                
+      558 +         return pixels[idx]                                   
+      559 +                                                              
+      560 +     def get_luminance(r: int, g: int, b: int) -> float:      
+      561 +         """Calculate perceptual luminance."""                
+      562 +         return 0.2126 * r + 0.7152 * g + 0.0722 * b          
+      563 +                                                              
+      564 +     # Sobel kernels for gradient computation                 
+      565 +     # Gx = [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]]              
+      566 +     # Gy = [[-1, -2, -1], [0, 0, 0], [1, 2, 1]]              
+      567 +                                                              
+      568 +     results: list[AnomalyResult] = []                        
+      569 +                                                              
+      570 +     for i, (r, g, b) in enumerate(pixels):                   
+      571 +         x = i % width                                        
+      572 +         y = i // width                                       
+      573 +                                                              
+      574 +         # Skip border pixels                                 
+      575 +         if x == 0 or x == width - 1 or y == 0 or y == height 
+          + - 1:                                                         
+      576 +             results.append(AnomalyResult(x=x, y=y, r=r, g=g, 
+          + b=b, score=0.0))                                             
+      577 +             continue                                         
+      578 +                                                              
+      579 +         # Get 3x3 neighborhood luminance values              
+      580 +         p00 = get_luminance(*get_pixel(x - 1, y - 1))        
+      581 +         p01 = get_luminance(*get_pixel(x, y - 1))            
+      582 +         p02 = get_luminance(*get_pixel(x + 1, y - 1))        
+      583 +         p10 = get_luminance(*get_pixel(x - 1, y))            
+      584 +         p12 = get_luminance(*get_pixel(x + 1, y))            
+      585 +         p20 = get_luminance(*get_pixel(x - 1, y + 1))        
+      586 +         p21 = get_luminance(*get_pixel(x, y + 1))            
+      587 +         p22 = get_luminance(*get_pixel(x + 1, y + 1))        
+      588 +                                                              
+      589 +         # Sobel gradient                                     
+      590 +         gx = (-p00 + p02 - 2 * p10 + 2 * p12 - p20 + p22)    
+      591 +         gy = (-p00 - 2 * p01 - p02 + p20 + 2 * p21 + p22)    
+      592 +                                                              
+      593 +         # Gradient magnitude                                 
+      594 +         gradient_mag = sqrt(gx * gx + gy * gy)               
+      595 +                                                              
+      596 +         results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+          +b=b, score=gradient_mag))                                     
+      597 +                                                              
+      598 +     return _deduplicate_results(results, count)              
+      599 +                                                              
+      600 +                                                              
+      601 + def find_combined_anomalies(img: Image.Image, count: int =   
+          +10) -> list[AnomalyResult]:                                   
+      602 +     """Find anomalies using a multi-factor scoring approach. 
+      603 +                                                              
+      604 +     This algorithm combines multiple detection methods:      
+      605 +     - Z-score (statistical outliers)                         
+      606 +     - Local contrast (differs from neighbors)                
+      607 +     - Isolation (rare colors)                                
+      608 +                                                              
+      609 +     Each factor is normalized and weighted to produce a      
+          +combined score.                                               
+      610 +     This approach is more robust than single-method          
+          +detection.                                                    
+      611 +                                                              
+      612 +     Args:                                                    
+      613 +         img: PIL Image in RGB mode                           
+      614 +         count: Number of anomalous pixels to return          
+      615 +                                                              
+      616 +     Returns:                                                 
+      617 +         List of AnomalyResult objects sorted by score        
+          +(highest first)                                               
+      618 +     """                                                      
+      619 +     width, height = img.size                                 
+      620 +     pixels = list(img.getdata())                             
+      621 +                                                              
+      622 +     if not pixels:                                           
+      623 +         return []                                            
+      624 +                                                              
+      625 +     # --- Calculate z-score component ---                    
+      626 +     r_values = [p[0] for p in pixels]                        
+      627 +     g_values = [p[1] for p in pixels]                        
+      628 +     b_values = [p[2] for p in pixels]                        
+      629 +                                                              
+      630 +     r_mean, g_mean, b_mean = mean(r_values), mean(g_values), 
+          + mean(b_values)                                               
+      631 +     r_std = stdev(r_values) if len(r_values) > 1 else 1      
+      632 +     g_std = stdev(g_values) if len(g_values) > 1 else 1      
+      633 +     b_std = stdev(b_values) if len(b_values) > 1 else 1      
+      634 +     r_std = r_std if r_std > 0 else 1                        
+      635 +     g_std = g_std if g_std > 0 else 1                        
+      636 +     b_std = b_std if b_std > 0 else 1                        
+      637 +                                                              
+      638 +     # --- Calculate isolation component (color frequency)    
+          +---                                                           
+      639 +     bin_size = 16                                            
+      640 +                                                              
+      641 +     def quantize(color: tuple[int, int, int]) -> tuple[int,  
+          +int, int]:                                                    
+      642 +         return (color[0] // bin_size, color[1] // bin_size,  
+          +color[2] // bin_size)                                         
+      643 +                                                              
+      644 +     color_counts: dict[tuple[int, int, int], int] = {}       
+      645 +     for pixel in pixels:                                     
+      646 +         q = quantize(pixel)                                  
+      647 +         color_counts[q] = color_counts.get(q, 0) + 1         
+      648 +     total_pixels = len(pixels)                               
+      649 +                                                              
+      650 +     # --- Helper for local contrast ---                      
+      651 +     def get_pixel(px: int, py: int) -> tuple[int, int, int]: 
+      652 +         px = max(0, min(width - 1, px))                      
+      653 +         py = max(0, min(height - 1, py))                     
+      654 +         idx = py * width + px                                
+      655 +         return pixels[idx]                                   
+      656 +                                                              
+      657 +     def get_neighbor_average(cx: int, cy: int) ->            
+          +tuple[float, float, float]:                                   
+      658 +         r_sum, g_sum, b_sum = 0, 0, 0                        
+      659 +         neighbor_count = 0                                   
+      660 +         for dy in range(-1, 2):                              
+      661 +             for dx in range(-1, 2):                          
+      662 +                 if dx == 0 and dy == 0:                      
+      663 +                     continue                                 
+      664 +                 nx, ny = cx + dx, cy + dy                    
+      665 +                 if 0 <= nx < width and 0 <= ny < height:     
+      666 +                     nr, ng, nb = get_pixel(nx, ny)           
+      667 +                     r_sum += nr                              
+      668 +                     g_sum += ng                              
+      669 +                     b_sum += nb                              
+      670 +                     neighbor_count += 1                      
+      671 +         if neighbor_count == 0:                              
+      672 +             return (0.0, 0.0, 0.0)                           
+      673 +         return (r_sum / neighbor_count, g_sum /              
+          +neighbor_count, b_sum / neighbor_count)                       
+      674 +                                                              
+      675 +     # --- Calculate all scores ---                           
+      676 +     zscore_scores: list[float] = []                          
+      677 +     contrast_scores: list[float] = []                        
+      678 +     isolation_scores: list[float] = []                       
+      679 +                                                              
+      680 +     for i, (r, g, b) in enumerate(pixels):                   
+      681 +         x = i % width                                        
+      682 +         y = i // width                                       
+      683 +                                                              
+      684 +         # Z-score                                            
+      685 +         r_z = abs(r - r_mean) / r_std                        
+      686 +         g_z = abs(g - g_mean) / g_std                        
+      687 +         b_z = abs(b - b_mean) / b_std                        
+      688 +         zscore = sqrt(r_z**2 + g_z**2 + b_z**2)              
+      689 +         zscore_scores.append(zscore)                         
+      690 +                                                              
+      691 +         # Local contrast                                     
+      692 +         avg_r, avg_g, avg_b = get_neighbor_average(x, y)     
+      693 +         contrast = sqrt((r - avg_r) ** 2 + (g - avg_g) ** 2  
+          ++ (b - avg_b) ** 2)                                           
+      694 +         contrast_scores.append(contrast)                     
+      695 +                                                              
+      696 +         # Isolation                                          
+      697 +         q = quantize((r, g, b))                              
+      698 +         frequency = color_counts[q] / total_pixels           
+      699 +         isolation = 1.0 / (frequency + 1e-10)                
+      700 +         isolation_scores.append(isolation)                   
+      701 +                                                              
+      702 +     # --- Normalize scores to 0-1 range ---                  
+      703 +     def normalize(scores: list[float]) -> list[float]:       
+      704 +         min_s = min(scores)                                  
+      705 +         max_s = max(scores)                                  
+      706 +         range_s = max_s - min_s if max_s != min_s else 1     
+      707 +         return [(s - min_s) / range_s for s in scores]       
+      708 +                                                              
+      709 +     zscore_norm = normalize(zscore_scores)                   
+      710 +     contrast_norm = normalize(contrast_scores)               
+      711 +     isolation_norm = normalize(isolation_scores)             
+      712 +                                                              
+      713 +     # --- Combine with weights ---                           
+      714 +     # Weight z-score highest (global statistical outliers)   
+      715 +     # Then local contrast (local anomalies)                  
+      716 +     # Then isolation (rare colors)                           
+      717 +     w_zscore = 0.4                                           
+      718 +     w_contrast = 0.35                                        
+      719 +     w_isolation = 0.25                                       
+      720 +                                                              
+      721 +     results: list[AnomalyResult] = []                        
+      722 +                                                              
+      723 +     for i, (r, g, b) in enumerate(pixels):                   
+      724 +         x = i % width                                        
+      725 +         y = i // width                                       
+      726 +                                                              
+      727 +         combined_score = (                                   
+      728 +             w_zscore * zscore_norm[i]                        
+      729 +             + w_contrast * contrast_norm[i]                  
+      730 +             + w_isolation * isolation_norm[i]                
+      731 +         )                                                    
+      732 +                                                              
+      733 +         results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+          +b=b, score=combined_score))                                   
+      734 +                                                              
+      735 +     return _deduplicate_results(results, count)              
+      736 +                                                              
+      737 +                                                              
+      738   # Mapping of algorithms to their functions                   
+      739   ALGORITHM_FUNCTIONS: dict[                                   
+      740       Algorithm, Callable[[Image.Image, int],                  
+           list[AnomalyResult]]                                          
+     ...
+      406       Algorithm.LOCAL_CONTRAST: find_local_contrast,           
+      407       Algorithm.COLOR_DISTANCE: find_color_distance,           
+      408       Algorithm.SATURATION: find_saturation_outliers,          
+      409 +     Algorithm.HUE: find_hue_outliers,                        
+      410 +     Algorithm.LUMINANCE: find_luminance_outliers,            
+      411 +     Algorithm.GRADIENT: find_gradient_anomalies,             
+      412 +     Algorithm.COMBINED: find_combined_anomalies,             
+      413   }                                                            
+      414                                                                
+      415                                                                
+
+⏺ Now let me update the standalone script to support algorithm selection. I'll add all the algorithms and a CLI option to select them.
+
+⏺ Update(anomaly_finder.py)
+  ⎿  Added 38 lines, removed 1 line                                      
+       6   #     "click>=8.0.0",                                         
+       7   # ]                                                           
+       8   # ///                                                         
+       9 -"""Find anomalous pixels in images by color extremity."""      
+       9 +"""Find anomalous pixels in images by color analysis."""       
+      10                                                                 
+      11 + import math                                                   
+      12   from dataclasses import dataclass                             
+      13 + from enum import Enum                                         
+      14 + from math import sqrt                                         
+      15   from pathlib import Path                                      
+      16 + from statistics import mean, stdev                            
+      17 + from typing import Callable                                   
+      18                                                                 
+      19   import click                                                  
+      20   from PIL import Image, ImageDraw                              
+     ...
+      22   CIRCLE_WIDTH = 3                                              
+      23                                                                 
+      24                                                                 
+      25 + # --- Enums ---                                               
+      26 +                                                               
+      27 +                                                               
+      28 + class Algorithm(Enum):                                        
+      29 +     """Available anomaly detection algorithms."""             
+      30 +                                                               
+      31 +     EXTREME = "extreme"                                       
+      32 +     ZSCORE = "zscore"                                         
+      33 +     ISOLATION = "isolation"                                   
+      34 +     LOCAL_CONTRAST = "local_contrast"                         
+      35 +     COLOR_DISTANCE = "color_distance"                         
+      36 +     SATURATION = "saturation"                                 
+      37 +     HUE = "hue"                                               
+      38 +     LUMINANCE = "luminance"                                   
+      39 +     GRADIENT = "gradient"                                     
+      40 +     COMBINED = "combined"                                     
+      41 +                                                               
+      42 +                                                               
+      43 + ALGORITHM_DESCRIPTIONS: dict[Algorithm, str] = {              
+      44 +     Algorithm.EXTREME: "Pixels near min/max values (often     
+         +finds white/black)",                                           
+      45 +     Algorithm.ZSCORE: "Statistical outliers using z-score     
+         +deviation",                                                    
+      46 +     Algorithm.ISOLATION: "Rare colors that appear             
+         +infrequently in the image",                                    
+      47 +     Algorithm.LOCAL_CONTRAST: "Pixels that differ             
+         +significantly from neighbors",                                 
+      48 +     Algorithm.COLOR_DISTANCE: "Pixels farthest from the       
+         +image's mean color",                                           
+      49 +     Algorithm.SATURATION: "Pixels with unusual saturation     
+         +levels",                                                       
+      50 +     Algorithm.HUE: "Pixels with unusual hue in HSV color      
+         +space",                                                        
+      51 +     Algorithm.LUMINANCE: "Pixels with unusual                 
+         +brightness/luminance levels",                                  
+      52 +     Algorithm.GRADIENT: "Pixels at sharp edges (high gradient 
+         + magnitude)",                                                  
+      53 +     Algorithm.COMBINED: "Multi-factor scoring combining       
+         +z-score, contrast, and isolation",                             
+      54 + }                                                             
+      55 +                                                               
+      56 +                                                               
+      57   # --- Data Classes ---                                        
+      58                                                                 
+      59                                                                 
+
+⏺ Now let me replace the single detection function with all the algorithm implementations.
+
+⏺ Update(anomaly_finder.py)
+  ⎿  Added 480 lines, removed 16 lines                                   
+      102   # --- Anomaly Detection ---                                  
+      103                                                                
+      104                                                                
+      105 - def find_extreme_pixels(img: Image.Image, count: int = 10)   
+          --> list[AnomalyResult]:                                       
+      106 -     """Find pixels with the most extreme color values.       
+      105 + def _deduplicate_results(                                    
+      106 +     results: list[AnomalyResult], count: int                 
+      107 + ) -> list[AnomalyResult]:                                    
+      108 +     """Sort by score and return unique coordinates."""       
+      109 +     results.sort(key=lambda a: a.score, reverse=True)        
+      110                                                                
+      111 -     This algorithm scores each pixel based on how close its  
+          -RGB values                                                    
+      112 -     are to the global min/max values for each channel.       
+      113 -     """                                                      
+      111 +     seen_coords: set[tuple[int, int]] = set()                
+      112 +     unique_results: list[AnomalyResult] = []                 
+      113 +                                                              
+      114 +     for result in results:                                   
+      115 +         coord = (result.x, result.y)                         
+      116 +         if coord not in seen_coords:                         
+      117 +             seen_coords.add(coord)                           
+      118 +             unique_results.append(result)                    
+      119 +             if len(unique_results) >= count:                 
+      120 +                 break                                        
+      121 +                                                              
+      122 +     return unique_results                                    
+      123 +                                                              
+      124 +                                                              
+      125 + def find_extreme_pixels(img: Image.Image, count: int = 10)   
+          +-> list[AnomalyResult]:                                       
+      126 +     """Find pixels with the most extreme color values."""    
+      127       width, height = img.size                                 
+      128       pixels = list(img.getdata())                             
+      129                                                                
+     ...
+      140                                                                
+      141           results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+           b=b, score=score))                                            
+      142                                                                
+      143 -     results.sort(key=lambda a: a.score, reverse=True)        
+      143 +     return _deduplicate_results(results, count)              
+      144                                                                
+      145 -     seen_coords: set[tuple[int, int]] = set()                
+      146 -     unique_results: list[AnomalyResult] = []                 
+      145                                                                
+      146 -     for result in results:                                   
+      147 -         coord = (result.x, result.y)                         
+      148 -         if coord not in seen_coords:                         
+      149 -             seen_coords.add(coord)                           
+      150 -             unique_results.append(result)                    
+      151 -             if len(unique_results) >= count:                 
+      152 -                 break                                        
+      146 + def find_zscore_outliers(img: Image.Image, count: int = 10)  
+          +-> list[AnomalyResult]:                                       
+      147 +     """Find pixels that are statistical outliers using       
+          +z-score."""                                                   
+      148 +     width, height = img.size                                 
+      149 +     pixels = list(img.getdata())                             
+      150                                                                
+      151 -     return unique_results                                    
+      151 +     if not pixels:                                           
+      152 +         return []                                            
+      153                                                                
+      154 +     r_values = [p[0] for p in pixels]                        
+      155 +     g_values = [p[1] for p in pixels]                        
+      156 +     b_values = [p[2] for p in pixels]                        
+      157                                                                
+      158 +     r_mean, g_mean, b_mean = mean(r_values), mean(g_values), 
+          + mean(b_values)                                               
+      159 +                                                              
+      160 +     r_std = stdev(r_values) if len(r_values) > 1 else 1      
+      161 +     g_std = stdev(g_values) if len(g_values) > 1 else 1      
+      162 +     b_std = stdev(b_values) if len(b_values) > 1 else 1      
+      163 +                                                              
+      164 +     r_std = r_std if r_std > 0 else 1                        
+      165 +     g_std = g_std if g_std > 0 else 1                        
+      166 +     b_std = b_std if b_std > 0 else 1                        
+      167 +                                                              
+      168 +     results: list[AnomalyResult] = []                        
+      169 +                                                              
+      170 +     for i, (r, g, b) in enumerate(pixels):                   
+      171 +         x = i % width                                        
+      172 +         y = i // width                                       
+      173 +                                                              
+      174 +         r_z = abs(r - r_mean) / r_std                        
+      175 +         g_z = abs(g - g_mean) / g_std                        
+      176 +         b_z = abs(b - b_mean) / b_std                        
+      177 +                                                              
+      178 +         score = sqrt(r_z**2 + g_z**2 + b_z**2)               
+      179 +                                                              
+      180 +         results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+          +b=b, score=score))                                            
+      181 +                                                              
+      182 +     return _deduplicate_results(results, count)              
+      183 +                                                              
+      184 +                                                              
+      185 + def find_isolated_colors(img: Image.Image, count: int = 10)  
+          +-> list[AnomalyResult]:                                       
+      186 +     """Find pixels with rare colors that appear              
+          +infrequently."""                                              
+      187 +     width, height = img.size                                 
+      188 +     pixels = list(img.getdata())                             
+      189 +                                                              
+      190 +     if not pixels:                                           
+      191 +         return []                                            
+      192 +                                                              
+      193 +     bin_size = 16                                            
+      194 +                                                              
+      195 +     def quantize(color: tuple[int, int, int]) -> tuple[int,  
+          +int, int]:                                                    
+      196 +         return (color[0] // bin_size, color[1] // bin_size,  
+          +color[2] // bin_size)                                         
+      197 +                                                              
+      198 +     color_counts: dict[tuple[int, int, int], int] = {}       
+      199 +     for pixel in pixels:                                     
+      200 +         q = quantize(pixel)                                  
+      201 +         color_counts[q] = color_counts.get(q, 0) + 1         
+      202 +                                                              
+      203 +     total_pixels = len(pixels)                               
+      204 +     results: list[AnomalyResult] = []                        
+      205 +                                                              
+      206 +     for i, (r, g, b) in enumerate(pixels):                   
+      207 +         x = i % width                                        
+      208 +         y = i // width                                       
+      209 +                                                              
+      210 +         q = quantize((r, g, b))                              
+      211 +         frequency = color_counts[q] / total_pixels           
+      212 +         score = 1.0 / (frequency + 1e-10)                    
+      213 +                                                              
+      214 +         results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+          +b=b, score=score))                                            
+      215 +                                                              
+      216 +     return _deduplicate_results(results, count)              
+      217 +                                                              
+      218 +                                                              
+      219 + def find_local_contrast(img: Image.Image, count: int = 10)   
+          +-> list[AnomalyResult]:                                       
+      220 +     """Find pixels that differ significantly from their      
+          +neighbors."""                                                 
+      221 +     width, height = img.size                                 
+      222 +     pixels = list(img.getdata())                             
+      223 +                                                              
+      224 +     if not pixels:                                           
+      225 +         return []                                            
+      226 +                                                              
+      227 +     def get_pixel(px: int, py: int) -> tuple[int, int, int]: 
+      228 +         px = max(0, min(width - 1, px))                      
+      229 +         py = max(0, min(height - 1, py))                     
+      230 +         idx = py * width + px                                
+      231 +         return pixels[idx]                                   
+      232 +                                                              
+      233 +     def get_neighbor_average(cx: int, cy: int) ->            
+          +tuple[float, float, float]:                                   
+      234 +         r_sum, g_sum, b_sum = 0, 0, 0                        
+      235 +         neighbor_count = 0                                   
+      236 +                                                              
+      237 +         for dy in range(-1, 2):                              
+      238 +             for dx in range(-1, 2):                          
+      239 +                 if dx == 0 and dy == 0:                      
+      240 +                     continue                                 
+      241 +                 nx, ny = cx + dx, cy + dy                    
+      242 +                 if 0 <= nx < width and 0 <= ny < height:     
+      243 +                     nr, ng, nb = get_pixel(nx, ny)           
+      244 +                     r_sum += nr                              
+      245 +                     g_sum += ng                              
+      246 +                     b_sum += nb                              
+      247 +                     neighbor_count += 1                      
+      248 +                                                              
+      249 +         if neighbor_count == 0:                              
+      250 +             return (0.0, 0.0, 0.0)                           
+      251 +                                                              
+      252 +         return (r_sum / neighbor_count, g_sum /              
+          +neighbor_count, b_sum / neighbor_count)                       
+      253 +                                                              
+      254 +     results: list[AnomalyResult] = []                        
+      255 +                                                              
+      256 +     for i, (r, g, b) in enumerate(pixels):                   
+      257 +         x = i % width                                        
+      258 +         y = i // width                                       
+      259 +                                                              
+      260 +         avg_r, avg_g, avg_b = get_neighbor_average(x, y)     
+      261 +         score = sqrt((r - avg_r) ** 2 + (g - avg_g) ** 2 +   
+          +(b - avg_b) ** 2)                                             
+      262 +                                                              
+      263 +         results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+          +b=b, score=score))                                            
+      264 +                                                              
+      265 +     return _deduplicate_results(results, count)              
+      266 +                                                              
+      267 +                                                              
+      268 + def find_color_distance(img: Image.Image, count: int = 10)   
+          +-> list[AnomalyResult]:                                       
+      269 +     """Find pixels farthest from the image's mean color."""  
+      270 +     width, height = img.size                                 
+      271 +     pixels = list(img.getdata())                             
+      272 +                                                              
+      273 +     if not pixels:                                           
+      274 +         return []                                            
+      275 +                                                              
+      276 +     r_values = [p[0] for p in pixels]                        
+      277 +     g_values = [p[1] for p in pixels]                        
+      278 +     b_values = [p[2] for p in pixels]                        
+      279 +                                                              
+      280 +     mean_r = mean(r_values)                                  
+      281 +     mean_g = mean(g_values)                                  
+      282 +     mean_b = mean(b_values)                                  
+      283 +                                                              
+      284 +     results: list[AnomalyResult] = []                        
+      285 +                                                              
+      286 +     for i, (r, g, b) in enumerate(pixels):                   
+      287 +         x = i % width                                        
+      288 +         y = i // width                                       
+      289 +                                                              
+      290 +         score = sqrt((r - mean_r) ** 2 + (g - mean_g) ** 2 + 
+          + (b - mean_b) ** 2)                                           
+      291 +                                                              
+      292 +         results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+          +b=b, score=score))                                            
+      293 +                                                              
+      294 +     return _deduplicate_results(results, count)              
+      295 +                                                              
+      296 +                                                              
+      297 + def find_saturation_outliers(img: Image.Image, count: int =  
+          +10) -> list[AnomalyResult]:                                   
+      298 +     """Find pixels with unusual saturation levels."""        
+      299 +     width, height = img.size                                 
+      300 +     pixels = list(img.getdata())                             
+      301 +                                                              
+      302 +     if not pixels:                                           
+      303 +         return []                                            
+      304 +                                                              
+      305 +     def get_saturation(r: int, g: int, b: int) -> float:     
+      306 +         max_c = max(r, g, b)                                 
+      307 +         min_c = min(r, g, b)                                 
+      308 +         if max_c == 0:                                       
+      309 +             return 0.0                                       
+      310 +         return (max_c - min_c) / max_c                       
+      311 +                                                              
+      312 +     saturations = [get_saturation(*p) for p in pixels]       
+      313 +     mean_sat = mean(saturations)                             
+      314 +     std_sat = stdev(saturations) if len(saturations) > 1     
+          +else 1                                                        
+      315 +     std_sat = std_sat if std_sat > 0 else 1                  
+      316 +                                                              
+      317 +     results: list[AnomalyResult] = []                        
+      318 +                                                              
+      319 +     for i, (r, g, b) in enumerate(pixels):                   
+      320 +         x = i % width                                        
+      321 +         y = i // width                                       
+      322 +                                                              
+      323 +         sat = get_saturation(r, g, b)                        
+      324 +         score = abs(sat - mean_sat) / std_sat                
+      325 +                                                              
+      326 +         results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+          +b=b, score=score))                                            
+      327 +                                                              
+      328 +     return _deduplicate_results(results, count)              
+      329 +                                                              
+      330 +                                                              
+      331 + def find_hue_outliers(img: Image.Image, count: int = 10) ->  
+          +list[AnomalyResult]:                                          
+      332 +     """Find pixels with unusual hue values in HSV color      
+          +space."""                                                     
+      333 +     width, height = img.size                                 
+      334 +     pixels = list(img.getdata())                             
+      335 +                                                              
+      336 +     if not pixels:                                           
+      337 +         return []                                            
+      338 +                                                              
+      339 +     def rgb_to_hsv(r: int, g: int, b: int) -> tuple[float,   
+          +float, float]:                                                
+      340 +         r_norm, g_norm, b_norm = r / 255.0, g / 255.0, b /   
+          +255.0                                                         
+      341 +         max_c = max(r_norm, g_norm, b_norm)                  
+      342 +         min_c = min(r_norm, g_norm, b_norm)                  
+      343 +         diff = max_c - min_c                                 
+      344 +                                                              
+      345 +         v = max_c                                            
+      346 +         s = 0.0 if max_c == 0 else diff / max_c              
+      347 +         h = 0.0                                              
+      348 +         if diff != 0:                                        
+      349 +             if max_c == r_norm:                              
+      350 +                 h = 60.0 * (((g_norm - b_norm) / diff) % 6)  
+      351 +             elif max_c == g_norm:                            
+      352 +                 h = 60.0 * (((b_norm - r_norm) / diff) + 2)  
+      353 +             else:                                            
+      354 +                 h = 60.0 * (((r_norm - g_norm) / diff) + 4)  
+      355 +                                                              
+      356 +         return (h, s, v)                                     
+      357 +                                                              
+      358 +     hsv_pixels = [rgb_to_hsv(*p) for p in pixels]            
+      359 +                                                              
+      360 +     min_saturation = 0.15                                    
+      361 +     saturated_hues = [h for h, s, v in hsv_pixels if s >=    
+          +min_saturation]                                               
+      362 +                                                              
+      363 +     if not saturated_hues:                                   
+      364 +         return find_color_distance(img, count)               
+      365 +                                                              
+      366 +     sin_sum = sum(math.sin(math.radians(h)) for h in         
+          +saturated_hues)                                               
+      367 +     cos_sum = sum(math.cos(math.radians(h)) for h in         
+          +saturated_hues)                                               
+      368 +     mean_hue = math.degrees(math.atan2(sin_sum, cos_sum)) %  
+          +360                                                           
+      369 +                                                              
+      370 +     results: list[AnomalyResult] = []                        
+      371 +                                                              
+      372 +     for i, (r, g, b) in enumerate(pixels):                   
+      373 +         x = i % width                                        
+      374 +         y = i // width                                       
+      375 +                                                              
+      376 +         h, s, v = hsv_pixels[i]                              
+      377 +                                                              
+      378 +         hue_diff = abs(h - mean_hue)                         
+      379 +         if hue_diff > 180:                                   
+      380 +             hue_diff = 360 - hue_diff                        
+      381 +                                                              
+      382 +         brightness_factor = 1.0 + abs(v - 0.5)               
+      383 +         score = (hue_diff / 180.0) * s * brightness_factor   
+      384 +                                                              
+      385 +         results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+          +b=b, score=score))                                            
+      386 +                                                              
+      387 +     return _deduplicate_results(results, count)              
+      388 +                                                              
+      389 +                                                              
+      390 + def find_luminance_outliers(img: Image.Image, count: int =   
+          +10) -> list[AnomalyResult]:                                   
+      391 +     """Find pixels with unusual luminance (brightness)       
+          +levels."""                                                    
+      392 +     width, height = img.size                                 
+      393 +     pixels = list(img.getdata())                             
+      394 +                                                              
+      395 +     if not pixels:                                           
+      396 +         return []                                            
+      397 +                                                              
+      398 +     def get_luminance(r: int, g: int, b: int) -> float:      
+      399 +         return 0.2126 * r + 0.7152 * g + 0.0722 * b          
+      400 +                                                              
+      401 +     luminances = [get_luminance(*p) for p in pixels]         
+      402 +     mean_lum = mean(luminances)                              
+      403 +     std_lum = stdev(luminances) if len(luminances) > 1 else  
+          +1                                                             
+      404 +     std_lum = std_lum if std_lum > 0 else 1                  
+      405 +                                                              
+      406 +     results: list[AnomalyResult] = []                        
+      407 +                                                              
+      408 +     for i, (r, g, b) in enumerate(pixels):                   
+      409 +         x = i % width                                        
+      410 +         y = i // width                                       
+      411 +                                                              
+      412 +         lum = luminances[i]                                  
+      413 +         score = abs(lum - mean_lum) / std_lum                
+      414 +                                                              
+      415 +         results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+          +b=b, score=score))                                            
+      416 +                                                              
+      417 +     return _deduplicate_results(results, count)              
+      418 +                                                              
+      419 +                                                              
+      420 + def find_gradient_anomalies(img: Image.Image, count: int =   
+          +10) -> list[AnomalyResult]:                                   
+      421 +     """Find pixels at sharp edges using gradient             
+          +magnitude."""                                                 
+      422 +     width, height = img.size                                 
+      423 +     pixels = list(img.getdata())                             
+      424 +                                                              
+      425 +     if not pixels or width < 3 or height < 3:                
+      426 +         return []                                            
+      427 +                                                              
+      428 +     def get_pixel(px: int, py: int) -> tuple[int, int, int]: 
+      429 +         px = max(0, min(width - 1, px))                      
+      430 +         py = max(0, min(height - 1, py))                     
+      431 +         idx = py * width + px                                
+      432 +         return pixels[idx]                                   
+      433 +                                                              
+      434 +     def get_luminance(r: int, g: int, b: int) -> float:      
+      435 +         return 0.2126 * r + 0.7152 * g + 0.0722 * b          
+      436 +                                                              
+      437 +     results: list[AnomalyResult] = []                        
+      438 +                                                              
+      439 +     for i, (r, g, b) in enumerate(pixels):                   
+      440 +         x = i % width                                        
+      441 +         y = i // width                                       
+      442 +                                                              
+      443 +         if x == 0 or x == width - 1 or y == 0 or y == height 
+          + - 1:                                                         
+      444 +             results.append(AnomalyResult(x=x, y=y, r=r, g=g, 
+          + b=b, score=0.0))                                             
+      445 +             continue                                         
+      446 +                                                              
+      447 +         p00 = get_luminance(*get_pixel(x - 1, y - 1))        
+      448 +         p01 = get_luminance(*get_pixel(x, y - 1))            
+      449 +         p02 = get_luminance(*get_pixel(x + 1, y - 1))        
+      450 +         p10 = get_luminance(*get_pixel(x - 1, y))            
+      451 +         p12 = get_luminance(*get_pixel(x + 1, y))            
+      452 +         p20 = get_luminance(*get_pixel(x - 1, y + 1))        
+      453 +         p21 = get_luminance(*get_pixel(x, y + 1))            
+      454 +         p22 = get_luminance(*get_pixel(x + 1, y + 1))        
+      455 +                                                              
+      456 +         gx = (-p00 + p02 - 2 * p10 + 2 * p12 - p20 + p22)    
+      457 +         gy = (-p00 - 2 * p01 - p02 + p20 + 2 * p21 + p22)    
+      458 +                                                              
+      459 +         gradient_mag = sqrt(gx * gx + gy * gy)               
+      460 +                                                              
+      461 +         results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+          +b=b, score=gradient_mag))                                     
+      462 +                                                              
+      463 +     return _deduplicate_results(results, count)              
+      464 +                                                              
+      465 +                                                              
+      466 + def find_combined_anomalies(img: Image.Image, count: int =   
+          +10) -> list[AnomalyResult]:                                   
+      467 +     """Find anomalies using a multi-factor scoring           
+          +approach."""                                                  
+      468 +     width, height = img.size                                 
+      469 +     pixels = list(img.getdata())                             
+      470 +                                                              
+      471 +     if not pixels:                                           
+      472 +         return []                                            
+      473 +                                                              
+      474 +     # Z-score component                                      
+      475 +     r_values = [p[0] for p in pixels]                        
+      476 +     g_values = [p[1] for p in pixels]                        
+      477 +     b_values = [p[2] for p in pixels]                        
+      478 +                                                              
+      479 +     r_mean, g_mean, b_mean = mean(r_values), mean(g_values), 
+          + mean(b_values)                                               
+      480 +     r_std = stdev(r_values) if len(r_values) > 1 else 1      
+      481 +     g_std = stdev(g_values) if len(g_values) > 1 else 1      
+      482 +     b_std = stdev(b_values) if len(b_values) > 1 else 1      
+      483 +     r_std = r_std if r_std > 0 else 1                        
+      484 +     g_std = g_std if g_std > 0 else 1                        
+      485 +     b_std = b_std if b_std > 0 else 1                        
+      486 +                                                              
+      487 +     # Isolation component                                    
+      488 +     bin_size = 16                                            
+      489 +                                                              
+      490 +     def quantize(color: tuple[int, int, int]) -> tuple[int,  
+          +int, int]:                                                    
+      491 +         return (color[0] // bin_size, color[1] // bin_size,  
+          +color[2] // bin_size)                                         
+      492 +                                                              
+      493 +     color_counts: dict[tuple[int, int, int], int] = {}       
+      494 +     for pixel in pixels:                                     
+      495 +         q = quantize(pixel)                                  
+      496 +         color_counts[q] = color_counts.get(q, 0) + 1         
+      497 +     total_pixels = len(pixels)                               
+      498 +                                                              
+      499 +     # Local contrast helper                                  
+      500 +     def get_pixel(px: int, py: int) -> tuple[int, int, int]: 
+      501 +         px = max(0, min(width - 1, px))                      
+      502 +         py = max(0, min(height - 1, py))                     
+      503 +         idx = py * width + px                                
+      504 +         return pixels[idx]                                   
+      505 +                                                              
+      506 +     def get_neighbor_average(cx: int, cy: int) ->            
+          +tuple[float, float, float]:                                   
+      507 +         r_sum, g_sum, b_sum = 0, 0, 0                        
+      508 +         neighbor_count = 0                                   
+      509 +         for dy in range(-1, 2):                              
+      510 +             for dx in range(-1, 2):                          
+      511 +                 if dx == 0 and dy == 0:                      
+      512 +                     continue                                 
+      513 +                 nx, ny = cx + dx, cy + dy                    
+      514 +                 if 0 <= nx < width and 0 <= ny < height:     
+      515 +                     nr, ng, nb = get_pixel(nx, ny)           
+      516 +                     r_sum += nr                              
+      517 +                     g_sum += ng                              
+      518 +                     b_sum += nb                              
+      519 +                     neighbor_count += 1                      
+      520 +         if neighbor_count == 0:                              
+      521 +             return (0.0, 0.0, 0.0)                           
+      522 +         return (r_sum / neighbor_count, g_sum /              
+          +neighbor_count, b_sum / neighbor_count)                       
+      523 +                                                              
+      524 +     # Calculate all scores                                   
+      525 +     zscore_scores: list[float] = []                          
+      526 +     contrast_scores: list[float] = []                        
+      527 +     isolation_scores: list[float] = []                       
+      528 +                                                              
+      529 +     for i, (r, g, b) in enumerate(pixels):                   
+      530 +         x = i % width                                        
+      531 +         y = i // width                                       
+      532 +                                                              
+      533 +         r_z = abs(r - r_mean) / r_std                        
+      534 +         g_z = abs(g - g_mean) / g_std                        
+      535 +         b_z = abs(b - b_mean) / b_std                        
+      536 +         zscore = sqrt(r_z**2 + g_z**2 + b_z**2)              
+      537 +         zscore_scores.append(zscore)                         
+      538 +                                                              
+      539 +         avg_r, avg_g, avg_b = get_neighbor_average(x, y)     
+      540 +         contrast = sqrt((r - avg_r) ** 2 + (g - avg_g) ** 2  
+          ++ (b - avg_b) ** 2)                                           
+      541 +         contrast_scores.append(contrast)                     
+      542 +                                                              
+      543 +         q = quantize((r, g, b))                              
+      544 +         frequency = color_counts[q] / total_pixels           
+      545 +         isolation = 1.0 / (frequency + 1e-10)                
+      546 +         isolation_scores.append(isolation)                   
+      547 +                                                              
+      548 +     # Normalize scores                                       
+      549 +     def normalize(scores: list[float]) -> list[float]:       
+      550 +         min_s = min(scores)                                  
+      551 +         max_s = max(scores)                                  
+      552 +         range_s = max_s - min_s if max_s != min_s else 1     
+      553 +         return [(s - min_s) / range_s for s in scores]       
+      554 +                                                              
+      555 +     zscore_norm = normalize(zscore_scores)                   
+      556 +     contrast_norm = normalize(contrast_scores)               
+      557 +     isolation_norm = normalize(isolation_scores)             
+      558 +                                                              
+      559 +     w_zscore = 0.4                                           
+      560 +     w_contrast = 0.35                                        
+      561 +     w_isolation = 0.25                                       
+      562 +                                                              
+      563 +     results: list[AnomalyResult] = []                        
+      564 +                                                              
+      565 +     for i, (r, g, b) in enumerate(pixels):                   
+      566 +         x = i % width                                        
+      567 +         y = i // width                                       
+      568 +                                                              
+      569 +         combined_score = (                                   
+      570 +             w_zscore * zscore_norm[i]                        
+      571 +             + w_contrast * contrast_norm[i]                  
+      572 +             + w_isolation * isolation_norm[i]                
+      573 +         )                                                    
+      574 +                                                              
+      575 +         results.append(AnomalyResult(x=x, y=y, r=r, g=g,     
+          +b=b, score=combined_score))                                   
+      576 +                                                              
+      577 +     return _deduplicate_results(results, count)              
+      578 +                                                              
+      579 +                                                              
+      580 + # Mapping of algorithms to their functions                   
+      581 + ALGORITHM_FUNCTIONS: dict[                                   
+      582 +     Algorithm, Callable[[Image.Image, int],                  
+          +list[AnomalyResult]]                                          
+      583 + ] = {                                                        
+      584 +     Algorithm.EXTREME: find_extreme_pixels,                  
+      585 +     Algorithm.ZSCORE: find_zscore_outliers,                  
+      586 +     Algorithm.ISOLATION: find_isolated_colors,               
+      587 +     Algorithm.LOCAL_CONTRAST: find_local_contrast,           
+      588 +     Algorithm.COLOR_DISTANCE: find_color_distance,           
+      589 +     Algorithm.SATURATION: find_saturation_outliers,          
+      590 +     Algorithm.HUE: find_hue_outliers,                        
+      591 +     Algorithm.LUMINANCE: find_luminance_outliers,            
+      592 +     Algorithm.GRADIENT: find_gradient_anomalies,             
+      593 +     Algorithm.COMBINED: find_combined_anomalies,             
+      594 + }                                                            
+      595 +                                                              
+      596 +                                                              
+      597 + def find_anomalies(                                          
+      598 +     img: Image.Image,                                        
+      599 +     count: int = 10,                                         
+      600 +     algorithm: Algorithm = Algorithm.ZSCORE,                 
+      601 + ) -> list[AnomalyResult]:                                    
+      602 +     """Find anomalous pixels using the specified             
+          +algorithm."""                                                 
+      603 +     func = ALGORITHM_FUNCTIONS[algorithm]                    
+      604 +     return func(img, count)                                  
+      605 +                                                              
+      606 +                                                              
+      607   # --- Image Annotation ---                                   
+      608                                                                
+      609                                                                
+
+⏺ Now let me update the CLI to add algorithm selection options.
+
+⏺ Update(anomaly_finder.py)
+  ⎿  Added 48 lines, removed 4 lines                                     
+      670   # --- CLI ---                                                
+      671                                                                
+      672                                                                
+      673 + def list_algorithms() -> None:                               
+      674 +     """Print available algorithms and exit."""               
+      675 +     click.echo("Available anomaly detection algorithms:")    
+      676 +     click.echo()                                             
+      677 +     for algo in Algorithm:                                   
+      678 +         desc = ALGORITHM_DESCRIPTIONS.get(algo, "No          
+          +description")                                                 
+      679 +         click.echo(f"  {algo.value:<16} - {desc}")           
+      680 +     click.echo()                                             
+      681 +     click.echo("Recommendations:")                           
+      682 +     click.echo("  - Use 'zscore' (default) for               
+          +general-purpose anomaly detection")                           
+      683 +     click.echo("  - Use 'combined' for robust multi-factor   
+          +detection")                                                   
+      684 +     click.echo("  - Use 'local_contrast' to find pixels that 
+          + stand out from surroundings")                                
+      685 +     click.echo("  - Use 'isolation' to find rare/unique      
+          +colors")                                                      
+      686 +     click.echo("  - Use 'gradient' to find sharp edges")     
+      687 +     click.echo("  - Avoid 'extreme' as it tends to find      
+          +white/black pixels")                                          
+      688 +                                                              
+      689 +                                                              
+      690   @click.command(context_settings={"help_option_names": ["-h", 
+            "--help"]})                                                  
+      691 -@click.argument("image", type=click.Path(exists=True,         
+          -path_type=Path))                                              
+      691 +@click.argument("image", type=click.Path(exists=True,         
+          +path_type=Path), required=False)                              
+      692   @click.option(                                               
+      693       "-n",                                                    
+      694       "--count",                                               
+     ...
+      679       show_default=True,                                       
+      680       help="Number of anomalous pixels to find.",              
+      681   )                                                            
+      682 - def main(image: Path, count: int) -> None:                   
+      683 -     """Find anomalous pixels in images by color extremity.   
+      682 + @click.option(                                               
+      683 +     "-a",                                                    
+      684 +     "--algorithm",                                           
+      685 +     type=click.Choice([a.value for a in Algorithm],          
+          +case_sensitive=False),                                        
+      686 +     default="zscore",                                        
+      687 +     show_default=True,                                       
+      688 +     help="Detection algorithm to use.",                      
+      689 + )                                                            
+      690 + @click.option(                                               
+      691 +     "--list-algorithms",                                     
+      692 +     is_flag=True,                                            
+      693 +     help="List available algorithms and exit.",              
+      694 + )                                                            
+      695 + def main(                                                    
+      696 +     image: Path | None, count: int, algorithm: str,          
+          +list_algorithms_flag: bool                                    
+      697 + ) -> None:                                                   
+      698 +     """Find anomalous pixels in images by color analysis.    
+      699                                                                
+      700       IMAGE is the path to the image file (.jpg, .jpeg, .webp, 
+            .png).                                                       
+      701 +                                                              
+      702 +     Use --list-algorithms to see all available detection     
+          +methods.                                                      
+      703       """                                                      
+      704 +     if list_algorithms_flag:                                 
+      705 +         list_algorithms()                                    
+      706 +         return                                               
+      707 +                                                              
+      708 +     if image is None:                                        
+      709 +         raise click.ClickException("Missing argument         
+          +'IMAGE'. Use -h for help.")                                   
+      710 +                                                              
+      711       try:                                                     
+      712           img = load_image(image)                              
+      713       except (FileNotFoundError, ValueError) as e:             
+      714           raise click.ClickException(str(e))                   
+      715                                                                
+      716 +     algo = Algorithm(algorithm.lower())                      
+      717 +                                                              
+      718       click.echo(f"Analyzing {image}                           
+           ({img.width}x{img.height})...")                               
+      719 +     click.echo(f"Using algorithm: {algo.value}")             
+      720                                                                
+      721 -     anomalies = find_extreme_pixels(img, count=count)        
+      721 +     anomalies = find_anomalies(img, count=count,             
+          +algorithm=algo)                                               
+      722                                                                
+      723       if not anomalies:                                        
+      724           click.echo("No anomalies found.")                    
+
+⏺ I need to fix the parameter name for the list-algorithms flag.
+
+⏺ Update(anomaly_finder.py)
+  ⎿  Added 1 line                                                        
+      706   )                                                            
+      707   @click.option(                                               
+      708       "--list-algorithms",                                     
+      709 +     "list_algorithms_flag",                                  
+      710       is_flag=True,                                            
+      711       help="List available algorithms and exit.",              
+      712   )                                                            
+
+⏺ Let me test that the code compiles and the CLI works.
+
+⏺ Bash(python -c "from anomaly_finder import Algorithm, find_anomalies,
+      ALGORITHM_FUNCTIONS; print('Standalone script imports OK');
+      print('Algorithms:', [a.value for a…)
+  ⎿  Error: Exit code 127
+     pyenv: python: command not found
+
+     The `python' command exists in these Python versions:
+       3.10.0
+       3.10.0/envs/aider-3.10
+       3.10.0/envs/jobs-applier
+       3.11.0
+       3.11.0/envs/aider-3.11
+       3.11.0/envs/aie-challenge-3.11.0
+     … +42 lines (ctrl+o to see all)
+
+⏺ Bash(python -c "from src.anomaly_finder.detector import Algorithm,
+      find_anomalies, ALGORITHM_FUNCTIONS; print('Package imports OK');
+      print('Algorithms:', [a.value fo…)
+  ⎿  Error: Exit code 127
+     pyenv: python: command not found
+
+     The `python' command exists in these Python versions:
+       3.10.0
+       3.10.0/envs/aider-3.10
+       3.10.0/envs/jobs-applier
+       3.11.0
+       3.11.0/envs/aider-3.11
+       3.11.0/envs/aie-challenge-3.11.0
+     … +42 lines (ctrl+o to see all)
+
+⏺ Bash(uv run python -c "from anomaly_finder import Algorithm, find_anomalies,
+      ALGORITHM_FUNCTIONS; print('Standalone script imports OK');
+      print('Algorithms:', [a.valu…)
+  ⎿  Error: Exit code 1
+        Building anomaly-finder @ 
+     file:///Users/hughbrown/workspace/hughdbrown/nicola-ivaldo
+           Built anomaly-finder @ 
+     file:///Users/hughbrown/workspace/hughdbrown/nicola-ivaldo
+     Uninstalled 1 package in 0.50ms
+     Installed 1 package in 1ms
+     Traceback (most recent call last):
+       File "<string>", line 1, in <module>
+         from anomaly_finder import Algorithm, find_anomalies, 
+     ALGORITHM_FUNCTIONS; print('Standalone script imports OK'); 
+     print('Algorithms:', [a.value for a in Algorithm])
+         
+     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+       File 
+     "/Users/hughbrown/workspace/hughdbrown/nicola-ivaldo/anomaly_finder.py", 
+     line 19, in <module>
+     … +2 lines (ctrl+o to see all)
+
+⏺ Bash(uv run anomaly_finder.py --list-algorithms)
+  ⎿  Interrupted · What should Claude do instead?
+
+⏺ Bash(uv run python -c "from src.anomaly_finder.detector import Algorithm,
+      find_anomalies, ALGORITHM_FUNCTIONS; print('Package imports OK');
+      print('Algorithms:', [a.v…)
+  ⎿  Interrupted · What should Claude do instead?
+
+
+
